@@ -215,7 +215,13 @@ def token_count(tokens: Any) -> int:
 def ai_metrics(records: list[Json], completed_runs: int) -> Json:
     """Sum tokens, latency and run count per AI job from ai-*.json records."""
     per_job: dict[str, Json] = {}
+    unreadable = 0
     for record in records:
+        # A file that isn't valid JSON (data None) or isn't an object is
+        # counted, not trusted, so one bad AI job can't stop the metrics.
+        if not isinstance(record["data"], dict):
+            unreadable += 1
+            continue
         job = per_job.setdefault(
             record["job"],
             {
@@ -244,6 +250,7 @@ def ai_metrics(records: list[Json], completed_runs: int) -> Json:
     total = sum(job["tokens"] for job in per_job.values())
     return {
         "jobs": per_job,
+        "unreadable_records": unreadable,
         "total_tokens": total,
         "tokens_per_pipeline_run": (
             round(total / completed_runs, 1) if completed_runs else None
@@ -343,13 +350,16 @@ def fetch(repo: str, days: int, now: datetime) -> tuple[list[Json], dict, list[J
             for member in bundle.namelist():
                 if not member.endswith(".json"):
                     continue
-                stem = Path(member).stem
+                try:
+                    data = json.loads(bundle.read(member))
+                except ValueError:
+                    data = None
                 records.append(
                     {
                         "name": artifact["name"],
                         "run_id": artifact["run_id"],
-                        "job": stem.removeprefix("ai-"),
-                        "data": json.loads(bundle.read(member)),
+                        "job": Path(member).stem.removeprefix("ai-"),
+                        "data": data,
                     }
                 )
     return runs, jobs_by_run, records
@@ -440,6 +450,11 @@ def render_summary(metrics: Json) -> str:
         lines.append(f"\nTokens per pipeline run: {ai['tokens_per_pipeline_run']}")
     else:
         lines.append("No `ai-*.json` artifacts in this window.")
+    if ai["unreadable_records"]:
+        lines.append(
+            f"\n{ai['unreadable_records']} `ai-*.json` file(s) were unreadable or"
+            " not a JSON object, and were skipped."
+        )
     return "\n".join(lines) + "\n"
 
 
