@@ -2,10 +2,15 @@ name: Team metrics
 
 # Measures the team pipeline every night (issue L3): stage durations, queue
 # time, success rate, reruns, flaky tests, DORA metrics and AI usage.
-# docs/pipeline/metrics.md defines every number.
+# docs/pipeline/metrics.md defines every number. Pull requests that change the
+# script only run its unit tests.
 
 # yamllint disable-line rule:truthy
 on:
+  pull_request:
+    paths:
+      - .github/scripts/**
+      - .github/workflows/team-metrics.yml
   schedule:
     - cron: "17 4 * * *"
   workflow_dispatch:
@@ -18,7 +23,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -43,7 +48,16 @@ jobs:
         with:
           python-version: "3.14"
           uv-version: ${{ steps.uv-version.outputs.version }}
+      - name: Run unit tests
+        # pytest versions come from requirements_test.txt so they can't drift.
+        run: |
+          uv run --no-project \
+            --with "$(grep '^pytest==' requirements_test.txt)" \
+            --with "$(grep '^pytest-cov==' requirements_test.txt)" \
+            python -m pytest .github/scripts/tests -p no:cacheprovider \
+              --cov=team_metrics --cov-report=term-missing
       - name: Compute metrics
+        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
           # `inputs` is empty on scheduled runs.
@@ -54,9 +68,11 @@ jobs:
             --output metrics.json \
             --summary "$GITHUB_STEP_SUMMARY"
       - name: Name the artifact by date
+        if: github.event_name != 'pull_request'
         id: date
         run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
       - name: Upload metrics
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: metrics-${{ steps.date.outputs.date }}

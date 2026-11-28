@@ -85,7 +85,70 @@ in the [README](README.md#rules-for-every-change)).
 | `jobs.<job>.statuses` | Count of each `status` the job wrote, for example `valid` or `invalid`. That share is the AI's success rate. |
 | `jobs.<job>.tokens`, `runs_reporting_tokens` | Tokens summed over the runs that reported them. `actions/ai-inference` doesn't report usage, so `tokens` is often `null`; `runs_reporting_tokens` shows how many runs the total covers. |
 | `jobs.<job>.latency_ms_avg` | Average `latency_ms` |
+| `unreadable_records` | `ai-*.json` files that weren't valid JSON or weren't a JSON object. They're skipped and counted, not trusted, so one broken AI job can't stop the metrics. |
 | `total_tokens`, `tokens_per_pipeline_run` | All reported tokens, and that total divided by completed pipeline runs (checklist N3) |
+
+## Unit tests
+
+51 pytest tests in
+[`.github/scripts/tests/test_team_metrics.py`](../../.github/scripts/tests/test_team_metrics.py)
+cover every calculation, the zero-runs case, the artifact reader and the
+command line. They use made-up data with known answers and need no network
+access. CI runs them on every pull request that changes the script, and
+before every metrics run.
+
+```bash
+uv run --no-project --python 3.14 \
+  --with "$(grep '^pytest==' requirements_test.txt)" \
+  --with "$(grep '^pytest-cov==' requirements_test.txt)" \
+  python -m pytest .github/scripts/tests --cov=team_metrics --cov-report=term-missing
+```
+
+### Results (Nov 28)
+
+| Run | Passed | Failed | Coverage | What happened |
+|---|---|---|---|---|
+| 1 | 42 | 2 | 98% | Two real bugs, below |
+| 2 | 50 | 0 | 98% | After the fix, with the two affected tests updated and format tests added |
+| 3 (final) | 51 | 0 | 99% | Added a test for the summary with no AI artifacts |
+
+The lines not covered are the real `gh` call, which unit tests replace with
+fakes and the live run covers, and the `__main__` guard.
+
+### Failures and their cause
+
+Both failures came from **the implementation, not the tests.** Each would
+have crashed the whole nightly run:
+
+| Test | Failure | Cause | Fix |
+|---|---|---|---|
+| `test_ai_metrics_skips_records_that_are_not_objects` | `AttributeError: 'list' object has no attribute 'get'` | `ai_metrics` assumed every `ai-*.json` file holds a JSON object | Skip non-object records and count them in `unreadable_records` |
+| `test_fetch_skips_unreadable_json` | `JSONDecodeError` | `fetch` parsed artifact files with no error handling, so one malformed file stopped the run | Keep the record with empty data; `ai_metrics` counts it as unreadable |
+
+**Reviewing the fix:** the first idea, simply skipping bad files, would have
+hidden a broken AI job, so the accepted fix counts them and shows the count in
+the summary. That changed the intended behaviour, so two tests changed with it:
+
+- `test_ai_metrics_skips_records_that_are_not_objects` became
+  `test_ai_metrics_counts_records_that_are_not_objects`, and now also checks
+  the count.
+- `test_fetch_skips_unreadable_json` became
+  `test_fetch_keeps_unreadable_json_as_empty_record`.
+- The zero-runs test now expects the new `unreadable_records: 0` field.
+
+### Do the tests catch real bugs?
+
+Six bugs were put into copies of the script on purpose. Every one made at
+least one test fail:
+
+| Deliberate bug | Tests failed |
+|---|---|
+| Count manual runs in the success rate | 1 |
+| Treat the staging approval wait as runner queue time | 1 |
+| Count tag pushes as deploys | 1 |
+| Measure restore time from the last failure instead of the first | 1 |
+| Off-by-one in the percentile | 3 |
+| Remove the unreadable-record guard | 1 |
 
 ## First measurement (Nov 19, last 60 days)
 
