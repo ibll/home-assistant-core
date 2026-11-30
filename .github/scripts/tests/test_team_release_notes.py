@@ -1,3 +1,5 @@
+# Tests for a standalone script, collected by .github/scripts/pytest.ini.
+# ruff: noqa: INP001
 """Tests for the D6 AI release notes script (advisory, human edits before publishing)."""
 
 from __future__ import annotations
@@ -7,7 +9,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from script.team_release_notes import (
+from team_release_notes import (
     ADVISORY_BANNER,
     create_draft_release,
     generate_release_notes,

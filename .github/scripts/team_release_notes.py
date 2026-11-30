@@ -138,7 +138,7 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=Path("release-notes.md"))
     args = parser.parse_args()
 
-    from script.team_ai_client import default_client  # noqa: PLC0415 - optional dependency
+    from team_ai_client import default_client  # noqa: PLC0415 - optional dependency
 
     notes = generate_release_notes(
         json.loads(args.prs.read_text()),
